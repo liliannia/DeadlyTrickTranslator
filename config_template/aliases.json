@@ -1,0 +1,21 @@
+{
+  "Groups": [],
+  "Terms": [
+    { "Name": "凛", "English": "Rin", "Aliases": ["熊", "小熊", "狗熊"] },
+    { "Name": "诺艾尔", "English": "Noel", "Aliases": ["诺埃尔", "黑洞"] },
+    { "Name": "连", "English": "Lian", "Aliases": ["少爷"] },
+    { "Name": "莉莉安娜", "English": "Liliana", "Aliases": ["塔菲", "粉毛"] },
+    { "Name": "书澜", "English": "Shulan", "Aliases": ["树懒", "蓝毛"] },
+    { "Name": "露娜", "English": "Luna", "Aliases": ["白毛"] },
+    { "Name": "杰里米", "English": "Jeremy", "Aliases": ["柜子"] },
+    { "Name": "夏诚", "English": "Hasung", "Aliases": ["跑男", "雪峰", "张雪峰", "张雪峰老师"] },
+    { "Name": "华帆", "English": "Kaho", "Aliases": ["红毛"] },
+    { "Name": "美幸", "English": "Miyuki", "Aliases": ["黄毛"] },
+    { "Name": "雪", "English": "Seol", "Aliases": ["时停"] },
+    { "Name": "路易斯", "English": "Louis", "Aliases": ["小男孩", "正太"] },
+    { "Name": "素伊", "English": "Soi", "Aliases": ["小偷"] },
+    { "Name": "白", "English": "White", "Aliases": ["白方"] },
+    { "Name": "黑", "English": "Black", "Aliases": ["黑方", "黑刀"] },
+    { "Name": "黑幕", "English": "Mastermind", "Aliases": [] }
+  ]
+}

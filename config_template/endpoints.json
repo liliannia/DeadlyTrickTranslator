@@ -1,0 +1,24 @@
+{
+  "Endpoints": [
+    {
+      "Id": "default",
+      "BaseUrl": "https://api.siliconflow.cn/v1",
+      "ApiKey": "",
+      "Model": "Qwen/Qwen3.5-35B-A3B",
+      "Temperature": 0.2,
+      "TimeoutSec": 20,
+      "MaxTokens": 400,
+      "DisableThinking": true
+    },
+    {
+      "Id": "local-ollama",
+      "BaseUrl": "http://localhost:11434/v1",
+      "ApiKey": "ollama",
+      "Model": "qwen2.5:7b",
+      "Temperature": 0.2,
+      "TimeoutSec": 20,
+      "MaxTokens": 400,
+      "DisableThinking": false
+    }
+  ]
+}

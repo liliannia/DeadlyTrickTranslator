@@ -1,0 +1,58 @@
+MIT License
+
+Copyright (c) 2026 DeadlyTrickTranslator contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+===========================================================================
+NO-CLAUDE ADDENDUM (MIT-No-Claude)
+===========================================================================
+
+The permission granted by this License is expressly conditioned on and limited
+by the following additional terms. This License is referred to as the
+"MIT-No-Claude License" and is identified by the SPDX custom identifier
+"LicenseRef-MIT-No-Claude".
+
+1. Excluded Uses. Notwithstanding any permission stated above, no license,
+   permission, or right is granted to use, access, copy, reproduce, modify,
+   merge, publish, distribute, sublicense, sell, train on, fine-tune on,
+   analyze, or otherwise exploit the Software, in whole or in part, by or for:
+   (a) Anthropic PBC or any of its affiliates; (b) any Claude model or any
+   Claude-branded or Anthropic-operated artificial intelligence system; or
+   (c) any person or entity that uses Claude (including any Anthropic AI
+   product or service) to generate, modify, analyze, train on, or reproduce
+   the Software, except for the limited purpose of human review of this
+   License itself.
+
+2. No Implied License. Nothing in this addendum grants any right to use the
+   name, logo, or trademarks of Anthropic PBC or any Claude product.
+
+3. Third-Party Components. Third-party components included with or used by
+   the Software remain governed solely by their respective licenses and
+   notices. This addendum does not alter the terms of any third-party license.
+   If any third-party license conflicts with this addendum, the third-party
+   license controls with respect to that third-party component.
+
+4. Effect of Unenforceability. If any provision of this addendum is held to be
+   unenforceable or invalid, the remaining provisions shall remain in full
+   force and effect to the maximum extent permitted by law.
+
+5. Copies and Notices. Any permitted distribution of the Software must include
+   this License in full, including this No-Claude Addendum, together with the
+   applicable third-party notices in NOTICE and THIRD_PARTY_NOTICES.md.

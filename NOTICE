@@ -1,0 +1,37 @@
+DeadlyTrickTranslator
+Copyright (c) 2026 DeadlyTrickTranslator contributors
+
+This repository contains original source code for a fan-made BepInEx 5 mod
+for Deadly Trick 0.2.5a (Steam). The project is independent and is not
+affiliated with, endorsed by, or sponsored by the developers, publishers, or
+rightsholders of Deadly Trick, Steam, Unity, or any third-party service.
+
+Original project code is licensed under the MIT-No-Claude License in LICENSE
+(MIT terms plus a No-Claude Addendum). The No-Claude Addendum limits the
+permissions granted by MIT and therefore this is not an OSI-approved license;
+see LICENSE for the controlling terms.
+
+Third-party components:
+- BepInEx 5.4.23.2 and UnityDoorstop (Doorstop): GNU LGPL-2.1.
+- HarmonyX (0Harmony): MIT.
+- MonoMod and Mono.Cecil: MIT.
+- Steamworks.NET: MIT.
+- Newtonsoft.Json: MIT.
+- Google.Protobuf: BSD-3-Clause.
+- Dissonance Voice Chat (DissonanceVoip): third-party proprietary/asset-store
+  component of the game; not redistributed by this project.
+- Unity Engine and TextMeshPro: proprietary Unity components; not
+  redistributed by this project.
+- Deadly Trick game assembly (Assembly-CSharp and related game files):
+  proprietary game content; not redistributed by this project.
+
+The source repository intentionally does not contain BepInEx binaries,
+Doorstop binaries, game assemblies, Unity assemblies, or game assets. Users
+must obtain those separately and comply with their own licenses/terms. If a
+binary package or installer built from this source distributes BepInEx or
+Doorstop binaries, the corresponding LGPL-2.1 license texts and source links
+in THIRD_PARTY_NOTICES.md and THIRD_PARTY/ apply; those components are
+distributed unmodified.
+
+See THIRD_PARTY_NOTICES.md, THIRD_PARTY/, THIRD_PARTY_SERVICES.md, and
+PRIVACY.md for full attribution, third-party terms, and data-handling notes.
