@@ -8,7 +8,7 @@
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <NoWarn>CS0618;CS0436;CS0168;CS0219;CS0414;CS0649</NoWarn>
-    <Version>1.0.6</Version>
+    <Version>1.0.7</Version>
     <GameManaged>C:\Program Files (x86)\Steam\steamapps\common\Deadly Trick\DeadlyTrick_Data\Managed</GameManaged>
     <BepCore>..\bepinex_pkg\BepInEx\core</BepCore>
   </PropertyGroup>

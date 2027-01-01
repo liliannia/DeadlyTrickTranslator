@@ -94,9 +94,6 @@ namespace DeadlyTrickTranslator
             }
             catch (Exception e) { Plugin.LogOnce("reconnect.p2p", e); }
 
-            // IsDummy=false：原生会广播 S_PLAYER_DUMMY_CHANGED(false)、MarkRosterDirty、TrialManager.OnPlayerRevived
-            try { if (target.IsDummy) target.RevertDummy(); } catch (Exception e) { Plugin.LogOnce("reconnect.revert", e); }
-
             // 确保有最新的 S_INIT_MAP
             try
             {
@@ -106,7 +103,10 @@ namespace DeadlyTrickTranslator
             }
             catch (Exception e) { Plugin.LogOnce("reconnect.map", e); }
 
-            // 发给重连者的 S_ENTER_GAME（非旁观者）
+            // 先发给重连者 S_ENTER_GAME（非旁观者），让客户端先创建 MyPlayer。
+            // 0.2.6b 新增 S_PLAYER_ROSTER：若在 S_ENTER_GAME 之前调用 RevertDummy -> MarkRosterDirty 广播 roster，
+            // 客户端 ApplyRoster 会在 MyPlayer 尚未创建时把本人也放进 _cache，随后 Spawn 时 _cache.Add 重复键抛异常，
+            // 导致 MyPlayer/输入/UI 全部异常（无法按空格开平板、显示错乱）。因此必须先 Spawn 再 RevertDummy/广播。
             try
             {
                 session.Send(new S_ENTER_GAME
@@ -122,7 +122,7 @@ namespace DeadlyTrickTranslator
             }
             catch (Exception e) { Plugin.LogOnce("reconnect.enter", e); }
 
-            // 补齐其他玩家信息
+            // 补齐其他玩家信息 / 主机 / Ready / 记分板
             try
             {
                 foreach (var other in room.Players)
@@ -135,10 +135,40 @@ namespace DeadlyTrickTranslator
                         AccountId = other.AccountID,
                         CharacterId = other.PublicInfo.CharacterId
                     });
+                    try { session.Send(new S_READY { PlayerId = other.PublicInfo.PlayerId, IsReady = other.Ready }); } catch { }
                 }
                 session.Send(new S_SET_HOST { HostId = room.Host != null && room.Host.PublicInfo != null ? room.Host.PublicInfo.PlayerId : 0 });
+                try
+                {
+                    var sbField = typeof(GameRoom).GetField("_score_board_pkt", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                    var sb = sbField != null ? sbField.GetValue(room) as Google.Protobuf.IMessage : null;
+                    if (sb != null) session.Send(sb);
+                }
+                catch { }
             }
             catch (Exception e) { Plugin.LogOnce("reconnect.roster", e); }
+
+            // 客户端 MyPlayer 已存在：再恢复 IsDummy=false（广播 S_PLAYER_DUMMY_CHANGED(false)、MarkRosterDirty、TrialManager.OnPlayerRevived）
+            try { if (target.IsDummy) target.RevertDummy(); } catch (Exception e) { Plugin.LogOnce("reconnect.revert", e); }
+
+            // 重发原生私有/身体状态：颜色、速度、控制器、可攻击/可用道具/技能、CamNumber、冷却、黑方通知、
+            // 共享角色 S_SPAWN、区域信息/追踪/侦探箭头/幽灵跟随等（0.2.6b 客户端依赖这些恢复显示和输入状态）
+            try
+            {
+                bool resent = false;
+                var body = typeof(GameRoom).GetMethod("SoloLabResendBodyState", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                if (body != null && body.GetParameters().Length == 2)
+                {
+                    body.Invoke(room, new object[] { session, target });
+                    resent = true;
+                }
+                if (!resent)
+                {
+                    var owner = typeof(GamePlayer).GetMethod("SoloLabResendOwnerState", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                    if (owner != null && owner.GetParameters().Length == 0) owner.Invoke(target, null);
+                }
+            }
+            catch (Exception e) { Plugin.LogOnce("reconnect.body", e); }
 
             // 复用原生的旁观者 bootstrap（当前地图/时间/任务/尸体/法庭/照片缓存等）
             try

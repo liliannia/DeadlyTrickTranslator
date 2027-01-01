@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
@@ -333,7 +334,9 @@ namespace DeadlyTrickTranslator
             public string Target;
         }
         private static readonly ConcurrentQueue<VoiceJob> PendingVoice = new ConcurrentQueue<VoiceJob>();
+        private static readonly ConcurrentQueue<VoiceJob> PendingOwnVoice = new ConcurrentQueue<VoiceJob>();
         private static volatile bool _voiceTranslating;
+        private static volatile bool _ownVoiceTranslating;
 
         private static float _nextCleanAt;
 
@@ -360,12 +363,18 @@ namespace DeadlyTrickTranslator
 
         private static string GetContextText()
         {
+            return GetContextText(RecentContextMax);
+        }
+
+        private static string GetContextText(int maxLines)
+        {
             try
             {
                 lock (ContextLock)
                 {
                     if (RecentContext.Count == 0) return "";
-                    return string.Join("\n", RecentContext.ToArray());
+                    int take = Math.Max(1, Math.Min(maxLines, RecentContext.Count));
+                    return string.Join("\n", RecentContext.Skip(RecentContext.Count - take).ToArray());
                 }
             }
             catch { return ""; }
@@ -584,6 +593,7 @@ namespace DeadlyTrickTranslator
                 string translateText = ChatEnhance.StripImageTokens(message);
                 if (string.IsNullOrWhiteSpace(translateText)) return;
                 PushContext(name, translateText);
+                if (FieldChatTranslation.IsFieldState()) return; // Survive/Detective 野外聊天气泡由 FieldChatTranslation 专用处理
                 string target = NativeLang(cfg);
                 if (IsNativeText(translateText, target)) return;
                 if (IsUrlOrCode(translateText)) return;
@@ -813,25 +823,49 @@ namespace DeadlyTrickTranslator
                 // 未开启翻译 / 关闭发送翻译 / 勾选原文直发 → 不做语音识别后的翻译或发送
                 if (cfg == null || !cfg.TranslateOwnVoice || !cfg.Enabled || !cfg.TranslateOutgoing || cfg.SendOriginal) return;
                 if (!HasTranslatableText(text)) return;
-                PendingVoice.Enqueue(new VoiceJob { IsOwn = true, Text = text, Target = EffectiveTarget(cfg) });
+                PendingOwnVoice.Enqueue(new VoiceJob { IsOwn = true, Text = text, Target = EffectiveTarget(cfg) });
             }
             catch { }
         }
 
         private static void DispatchVoiceJob(TranslateConfig cfg)
         {
-            if (_voiceTranslating || cfg == null) return;
+            if (cfg == null) return;
+            var captured = cfg;
+            // 自己语音单独队列优先处理，不被其他玩家语音翻译堵住；自己的多条仍串行保序
+            if (!_ownVoiceTranslating)
+            {
+                VoiceJob ownJob;
+                if (PendingOwnVoice.TryDequeue(out ownJob))
+                {
+                    _ownVoiceTranslating = true;
+                    Task.Run(async () =>
+                    {
+                        try { await ProcessOwnVoiceJob(ownJob, captured).ConfigureAwait(false); }
+                        catch (Exception e) { Plugin.LogOnce("trans.ownvoicejob", e); }
+                        finally { _ownVoiceTranslating = false; }
+                    });
+                }
+            }
+            if (_voiceTranslating) return;
             VoiceJob job;
             if (!PendingVoice.TryDequeue(out job)) return;
+            if (job.IsOwn)
+            {
+                // 兼容旧入口：自己的任务若混入通用队列，也按自己的流程处理
+                _voiceTranslating = true;
+                Task.Run(async () =>
+                {
+                    try { await ProcessOwnVoiceJob(job, captured).ConfigureAwait(false); }
+                    catch (Exception e) { Plugin.LogOnce("trans.voicejob", e); }
+                    finally { _voiceTranslating = false; }
+                });
+                return;
+            }
             _voiceTranslating = true;
-            var captured = cfg;
             Task.Run(async () =>
             {
-                try
-                {
-                    if (job.IsOwn) await ProcessOwnVoiceJob(job, captured).ConfigureAwait(false);
-                    else await ProcessRemoteVoiceJob(job, captured).ConfigureAwait(false);
-                }
+                try { await ProcessRemoteVoiceJob(job, captured).ConfigureAwait(false); }
                 catch (Exception e) { Plugin.LogOnce("trans.voicejob", e); }
                 finally { _voiceTranslating = false; }
             });
@@ -858,17 +892,34 @@ namespace DeadlyTrickTranslator
             string text = job.Text;
             string target = job.Target;
             string calibrated = text;
-            try
-            {
-                string cal = await LlmCalibrateVoice(text, cfg).ConfigureAwait(false);
-                if (!string.IsNullOrWhiteSpace(cal)) calibrated = cal;
-                else DebugLog.Add("TRANS", "本机语音 LLM 校准未返回内容，使用原始识别文本");
-            }
-            catch (Exception e) { Plugin.LogOnce("trans.ownvoice.cal", e); }
-
+            var sw = Stopwatch.StartNew();
             string result = null;
-            try { result = await TranslateText(calibrated, target, cfg, false).ConfigureAwait(false); }
-            catch (Exception e) { Plugin.LogOnce("trans.ownvoice", e); }
+
+            if (IsLlmMode(cfg))
+            {
+                // LLM 翻译模式：一次请求完成「STT 纠错 + 翻译」，避免 校准+翻译 两次串行 LLM 调用
+                try { result = await LlmTranslateVoiceCombined(text, target, cfg).ConfigureAwait(false); }
+                catch (Exception e) { Plugin.LogOnce("trans.ownvoice.combined", e); }
+                if (string.IsNullOrWhiteSpace(result))
+                {
+                    try { result = await LlmTranslate(text, target, FindLang(NormalizeLang(target)), cfg, true).ConfigureAwait(false); }
+                    catch (Exception e) { Plugin.LogOnce("trans.ownvoice", e); }
+                }
+            }
+            else
+            {
+                // 非 LLM 翻译引擎：校准仅用短超时 LLM 请求（4s），超时/失败直接用原始 STT 文本去翻译，避免长时间等待
+                try
+                {
+                    string cal = await LlmCalibrateVoice(text, cfg).ConfigureAwait(false);
+                    if (!string.IsNullOrWhiteSpace(cal)) calibrated = cal;
+                    else DebugLog.Add("TRANS", "本机语音 LLM 校准未返回（或超时），使用原始识别文本");
+                }
+                catch (Exception e) { Plugin.LogOnce("trans.ownvoice.cal", e); }
+                try { result = await TranslateText(calibrated, target, cfg, false).ConfigureAwait(false); }
+                catch (Exception e) { Plugin.LogOnce("trans.ownvoice", e); }
+            }
+
             if (string.IsNullOrWhiteSpace(result))
             {
                 DebugLog.Add("TRANS", "本机语音翻译失败，改发校准后的原文");
@@ -876,34 +927,75 @@ namespace DeadlyTrickTranslator
             }
             var calText = calibrated;
             var outText = result;
+            long elapsed = sw.ElapsedMilliseconds;
             MainThread.Enqueue(() =>
             {
                 try
                 {
-                    DebugLog.Add("TRANS", "本机语音校准：「" + text + "」→「" + calText + "」；翻译(" + target + ")：「" + outText + "」→ 自动发送");
+                    DebugLog.Add("TRANS", "本机语音耗时 " + elapsed + "ms；校准：「" + text + "」→「" + calText + "」；翻译(" + target + ")：「" + outText + "」→ 自动发送");
+                    FieldChatTranslation.RecordOwnOutgoing(outText, text);
                     EnqueueChunks(outText);
                 }
                 catch (Exception e) { Plugin.LogOnce("trans.ownvoice.send", e); }
             });
         }
 
-        /// <summary>LLM 语音识别文本校准：结合词典与最近对话上下文纠正 STT 错误，输出校准后的原语言文本（不翻译）。</summary>
+        /// <summary>LLM 翻译模式下的一次性语音调用：先用上下文/词典还原 STT 真实意图，再直接输出目标语言译文（只输出译文）。</summary>
+        private static async Task<string> LlmTranslateVoiceCombined(string text, string targetCode, TranslateConfig cfg)
+        {
+            try
+            {
+                if (Plugin.Store == null) return null;
+                var ep = Plugin.Store.FindEndpoint(string.IsNullOrWhiteSpace(cfg.LlmEndpointId) ? null : cfg.LlmEndpointId);
+                string target = NormalizeLang(targetCode);
+                var lang = FindLang(target);
+                string langName = lang != null ? lang.English : target;
+                string glossary = Glossary.PromptBlock();
+                string sys = "You are a real-time voice-chat translator for the game Deadly Trick. The user's input is raw speech-to-text (STT) output from in-game voice chat. "
+                    + "It may contain homophone errors, wrong characters, missing words, broken grammar or missing punctuation. "
+                    + "Step 1 (silently): using the recent conversation context and glossary below, infer what the speaker actually intended and fix obvious STT errors. "
+                    + "Step 2: translate that intended meaning into " + langName + ". "
+                    + "Output ONLY the " + langName + " translation as plain text. Do not output the transcript, do not answer questions, do not explain, do not add quotes or notes, do not output romanization. "
+                    + "If the input cannot be understood at all, output nothing.";
+                string ctx = GetContextText();
+                if (!string.IsNullOrEmpty(ctx))
+                    sys += "\n\nRecent conversation context (for understanding only, do not output or translate it):\n" + ctx;
+                if (!string.IsNullOrEmpty(glossary)) sys += "\n" + glossary;
+                int mt = Math.Max(80, Math.Min(260, text.Length * 4 + 80));
+                if (ep != null && ep.MaxTokens > 0) mt = Math.Min(mt, Math.Max(80, ep.MaxTokens));
+                string s = await LlmChatAsync(sys, text, mt, cfg, 12).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(s)) return null;
+                s = s.Trim().Trim('"', '“', '”', '\'', '「', '」', '『', '』');
+                if (string.IsNullOrWhiteSpace(s)) return null;
+                // 极短无意义输出视为失败，便于上层回退
+                if (s.Length <= 1 && text.Length > 2) return null;
+                return s;
+            }
+            catch (Exception e) { Plugin.LogOnce("trans.llmvoice", e); return null; }
+        }
+
+        /// <summary>LLM 语音识别文本校准：结合词典与最近对话上下文纠正 STT 错误，输出校准后的原语言文本（不翻译）。4s 短超时，避免拖慢发送。</summary>
         private static async Task<string> LlmCalibrateVoice(string text, TranslateConfig cfg)
         {
             try
             {
-                string sys = "You are a speech-to-text (STT) calibration engine for the game Deadly Trick. "
-                    + "The user input is raw STT output from a player's in-game voice chat, which may contain homophone errors, wrong characters, missing words, broken grammar or missing punctuation. "
-                    + "Using the game glossary and the recent conversation context below, infer what the speaker actually meant and output ONLY the calibrated text in the SAME language as the input. "
-                    + "Do not translate, do not explain, do not add quotes. If the input is already correct, output it unchanged.";
-                string ctx = GetContextText();
+                string sys = "You are a strict speech-to-text (STT) correction engine for the game Deadly Trick. "
+                    + "Input is raw STT output from in-game voice chat. It may have homophone errors, wrong characters, missing words, broken grammar or missing punctuation. "
+                    + "Using the game glossary and recent conversation context, silently infer the speaker's intended text and output ONLY the corrected text in the SAME language as the input. "
+                    + "Do not translate, do not answer questions, do not explain, do not add or invent content, do not add quotes. "
+                    + "If the input is already correct, output it unchanged.";
+                string ctx = GetContextText(4);
                 if (!string.IsNullOrEmpty(ctx))
                     sys += "\n\nRecent conversation context (for understanding only, do not output it):\n" + ctx;
                 string glossary = Glossary.PromptBlock();
                 if (!string.IsNullOrEmpty(glossary)) sys += "\n" + glossary;
-                string s = await LlmChatAsync(sys, text, 200, cfg).ConfigureAwait(false);
+                int mt = Math.Max(48, Math.Min(120, text.Length * 2 + 32));
+                string s = await LlmChatAsync(sys, text, mt, cfg, 4, false).ConfigureAwait(false);
                 if (string.IsNullOrWhiteSpace(s)) return null;
                 s = s.Trim().Trim('"', '“', '”', '\'', '「', '」', '『', '』');
+                if (string.IsNullOrWhiteSpace(s)) return null;
+                // 防止模型输出长篇解释/回答：过长或明显不像原文同语言时放弃校准
+                if (s.Length > Math.Max(24, text.Length * 3 + 8)) return null;
                 return s;
             }
             catch (Exception e) { Plugin.LogOnce("trans.llmcal", e); return null; }
@@ -921,7 +1013,7 @@ namespace DeadlyTrickTranslator
         /// <summary>
         /// 统一 LLM 调用：优先云端端点（已配置时）；未配置或调用失败/空内容时，若开启本地备用且本地 LLM 可用，则改用本地 GGUF 模型。
         /// </summary>
-        private static async Task<string> LlmChatAsync(string sys, string user, int maxTokens, TranslateConfig cfg)
+        private static async Task<string> LlmChatAsync(string sys, string user, int maxTokens, TranslateConfig cfg, int timeoutOverrideSec = 0, bool allowLocalFallback = true)
         {
             if (Plugin.Store == null) return null;
             var ep = Plugin.Store.FindEndpoint(string.IsNullOrWhiteSpace(cfg.LlmEndpointId) ? null : cfg.LlmEndpointId);
@@ -946,6 +1038,7 @@ namespace DeadlyTrickTranslator
                     ApplyNoThinking(body, ep, baseUrl, model);
                     string json = body.ToString(Newtonsoft.Json.Formatting.None);
                     int timeout = Math.Max(5, ep.TimeoutSec > 0 ? ep.TimeoutSec : 20);
+                    if (timeoutOverrideSec > 0) timeout = Math.Min(timeout, Math.Max(2, timeoutOverrideSec));
                     using (var req = new HttpRequestMessage(HttpMethod.Post, url))
                     {
                         if (!string.IsNullOrWhiteSpace(ep.ApiKey)) req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + ep.ApiKey.Trim());
@@ -976,7 +1069,7 @@ namespace DeadlyTrickTranslator
             }
 
             var modCfg = Plugin.Store.Config;
-            if (modCfg != null && modCfg.LocalFallbackEnabled && LocalModels.LlamaAvailable())
+            if (allowLocalFallback && modCfg != null && modCfg.LocalFallbackEnabled && LocalModels.LlamaAvailable())
             {
                 DebugLog.Add("LLM", "使用本地备用翻译模型: " + (modCfg.LocalLlmModel ?? ""));
                 string local = await LocalModels.ChatAsync(sys, user, maxTokens, 0.1f).ConfigureAwait(false);
@@ -1017,6 +1110,7 @@ namespace DeadlyTrickTranslator
                             _radioOutTrans = cached;
                             DebugLog.Add("TRANS", "Radio 发出译文(缓存命中, 目标 " + job.Target + ")：「" + job.Text + "」→「" + cached + "」");
                         }
+                        FieldChatTranslation.RecordOwnOutgoing(cached, job.Text);
                         EnqueueChunks(cached, job.ChatType, job.DeviceId);
                         continue;
                     }
@@ -1037,7 +1131,11 @@ namespace DeadlyTrickTranslator
                                     _radioOutTrans = result;
                                     DebugLog.Add("TRANS", "Radio 发出译文(目标 " + j.Target + ")：「" + j.Text + "」→「" + result + "」");
                                 }
-                                MainThread.Enqueue(() => EnqueueChunks(result, j.ChatType, j.DeviceId));
+                                MainThread.Enqueue(() =>
+                                {
+                                    FieldChatTranslation.RecordOwnOutgoing(result, j.Text);
+                                    EnqueueChunks(result, j.ChatType, j.DeviceId);
+                                });
                             }
                             else
                             {
@@ -1290,7 +1388,7 @@ namespace DeadlyTrickTranslator
             return false;
         }
 
-        private static bool IsUrlOrCode(string text)
+        public static bool IsUrlOrCode(string text)
         {
             string t = text.Trim();
             if (t.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || t.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return true;
@@ -1351,7 +1449,7 @@ namespace DeadlyTrickTranslator
             catch (Exception e) { done?.Invoke("失败: " + e.Message); }
         }
 
-        private static async Task<string> TranslateText(string text, string targetCode, TranslateConfig cfg, bool voice = false)
+        internal static async Task<string> TranslateText(string text, string targetCode, TranslateConfig cfg, bool voice = false)
         {
             if (cfg == null || string.IsNullOrWhiteSpace(text)) return null;
             if (!HasTranslatableText(text)) return null;
@@ -1392,6 +1490,37 @@ namespace DeadlyTrickTranslator
             if (!string.IsNullOrWhiteSpace(result) && targetChinese)
                 result = Glossary.ToStandard(result, true);
             return result;
+        }
+
+        /// <summary>野外/任务聊天（FieldChat 气泡）异步翻译：成功/失败都回主线程回调（失败为 null）。</summary>
+        public static void TranslateFieldChatAsync(string text, string target, Action<string> done)
+        {
+            try
+            {
+                var cfg = Cfg;
+                if (cfg == null || string.IsNullOrWhiteSpace(text)) { if (done != null) MainThread.Enqueue(() => done(null)); return; }
+                var captured = cfg;
+                string key = "fld|" + CacheKey(captured, target, text);
+                string hit;
+                if (Cache.TryGetValue(key, out hit))
+                {
+                    if (done != null) MainThread.Enqueue(() => done(hit));
+                    return;
+                }
+                Task.Run(async () =>
+                {
+                    string result = null;
+                    try { result = await TranslateText(text, target, captured).ConfigureAwait(false); }
+                    catch (Exception e) { Plugin.LogOnce("trans.field", e); }
+                    if (!string.IsNullOrWhiteSpace(result)) CacheStore(key, result);
+                    if (done != null) MainThread.Enqueue(() => done(result));
+                });
+            }
+            catch (Exception e)
+            {
+                Plugin.LogOnce("trans.field", e);
+                if (done != null) MainThread.Enqueue(() => done(null));
+            }
         }
 
         private static async Task<string> GoogleTranslate(string text, string targetCode)
@@ -1550,7 +1679,14 @@ namespace DeadlyTrickTranslator
                 }
                 if (!string.IsNullOrEmpty(glossary)) sys += "\n" + glossary;
                 int mt = Math.Max(200, Math.Min(1200, ep != null && ep.MaxTokens > 0 ? ep.MaxTokens * 4 : 400));
-                string s = await LlmChatAsync(sys, text, mt, cfg).ConfigureAwait(false);
+                int timeoutOverride = 0;
+                if (voice)
+                {
+                    // 语音翻译输入通常不长：按输入长度收紧输出 token 与超时，减少等待
+                    mt = Math.Max(96, Math.Min(mt, text.Length * 3 + 96));
+                    timeoutOverride = 12;
+                }
+                string s = await LlmChatAsync(sys, text, mt, cfg, timeoutOverride).ConfigureAwait(false);
                 if (string.IsNullOrWhiteSpace(s)) return null;
                 return s.Trim().Trim('"', '“', '”', '\'');
             }

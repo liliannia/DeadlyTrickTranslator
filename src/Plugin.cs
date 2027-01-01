@@ -13,9 +13,9 @@ namespace DeadlyTrickTranslator
         public const string PluginGuid = "local.deadlytrick.translator";
         public const string PluginName = "DeadlyTrickTranslator";
         // BepInEx 5 的 BepInPlugin 版本必须是纯数字（System.Version 可解析），否则会被判定版本非法并跳过加载
-        public const string PluginBepVersion = "1.0.6";
+        public const string PluginBepVersion = "1.0.7";
         // 展示/打包用版本号
-        public const string PluginVersion = "1.0.6-beta";
+        public const string PluginVersion = "1.0.7-beta";
 
         public static ManualLogSource Log;
         public static ConfigStore Store;

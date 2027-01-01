@@ -485,6 +485,7 @@ namespace DeadlyTrickTranslator
         {
             TryPatch(harmony, typeof(Patch_SendChatMessage));
             TryPatch(harmony, typeof(Patch_ChatDisplayed));
+            TryPatch(harmony, typeof(Patch_FieldChatBubbleShow));
             TryPatch(harmony, typeof(Patch_TrialChatBuildInput));
             TryPatch(harmony, typeof(Patch_SendDeviceChatMessage));
             TryPatch(harmony, typeof(Patch_ChatDeviceAddRow));

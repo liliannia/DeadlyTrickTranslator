@@ -2,15 +2,15 @@
 
 Fan-made BepInEx 5 mod for **Deadly Trick 0.2.5a (Steam)** — chat/radio/device/voice translation, STT, local model fallback, voice changer (DSP + optional RVC), in-game music player, image sharing, link/emoji enhancement, chat moderation, admin commands, and security checks.
 
-Version: **1.0.6-beta**  
-Source/release packaging: open-source repository package (no game files, no BepInEx binaries, no compiled DLL/EXE).
+Version: **1.0.7-beta（同版本修订包：Deadly Trick 0.2.6b 适配 + FieldChat 补丁注册修复 + FieldChat 己方气泡【译文】回译校对 + 自己语音校准优化；编译版 DLL MD5 `428D9431A44E44533441C8C75C99791D`）**  
+Source/release packaging: **source-available package（源码公开版）**. This is not distributed as an OSI-approved open-source repository because the project license contains a No-Claude restriction; no game files, no BepInEx binaries, no compiled DLL/EXE are included in the source package.
 
 > Independent fan project. Not affiliated with or endorsed by the Deadly Trick developers/publishers, Steam, Unity, BepInEx, or any third-party service.
 
 ## Repository Contents
 
 ```text
-src/                         C# source files (namespace DeadlyTrickTranslator)
+src/                         C# source files (namespace DeadlyTrickTranslator), including FieldChatTranslation.cs
 DeadlyTrickTranslator.csproj Project file (references game/BepInEx DLLs by path)
 installer/                   Installer source (Installer.cs, app.manifest) + install/uninstall scripts
 config_template/             Default config.json / endpoints.json / aliases.json (no secrets)
@@ -25,9 +25,20 @@ PRIVACY.md                   Local data and network transmission notes
 AI_DISCLOSURE.md             AI-assisted development disclosure
 ```
 
-## Features (v1.0.6-beta highlights)
+## Features (v1.0.7-beta highlights)
 
-- **Chat translation**: outgoing/incoming normal chat, device/computer chat, and Radio/SecretChat; preserves original text and appends translation; 100-char chunking; cache snapshot + journal persistence.
+- **Deadly Trick 0.2.6b adaptation**: added **FieldChat** translation for task/investigation phases (Survive/Detective) where `UI_FieldChat` / `FieldChatBubbles` show temporary world bubbles with no chat-history box:
+  - incoming non-native messages are translated to native language and replace the sender's bubble (pure numbers/symbols/emoji/URLs skipped);
+  - outgoing messages are translated to target language; local own bubble appends `【译文】` = a back-translation of the sent target-language output into native language for proofreading (NOT the original native input; local-only, never sent);
+  - per-player sequence discards stale translations.
+- **FieldChat hotfix**: registered `Patch_FieldChatBubbleShow` in the Harmony patch list (fixes solo practice / normal matches showing no appended translation hint).
+- **Reconnect fix for 0.2.6b**: send `S_ENTER_GAME` before `RevertDummy`/roster broadcast to prevent the new `S_PLAYER_ROSTER`/`ApplyRoster` path from inserting self into `PlayerManager._cache` before MyPlayer spawn (which broke input/Space tablet and UI); resend native private/body state (`SoloLabResendBodyState` / `SoloLabResendOwnerState`), scoreboard, black notifications, cooldowns, area/arrows, etc.
+- **Own voice speed/accuracy optimization**:
+  - LLM translation mode now performs STT correction + translation in **one LLM request** (`LlmTranslateVoiceCombined`) instead of two serial calls;
+  - non-LLM modes use a short 4-second LLM correction timeout, no local fallback for correction, tighter max tokens, and automatically use raw STT text if correction times out;
+  - own voice has a separate queue/worker so it is no longer blocked behind other players' voice translations;
+  - output token cap and timeout are trimmed for voice translations; detailed elapsed-time diagnostics are logged.
+- **Chat translation**: outgoing/incoming normal chat, device/computer chat, Radio/SecretChat, and FieldChat; preserves original text and appends translation; 100-char chunking; cache snapshot + journal persistence.
 - **Voice**: per-player STT (Dissonance playback taps), multi-speaker VAD/queue, LLM context calibration for own voice, optional local Whisper/llama.cpp fallback.
 - **Translation filter**: pure numbers, pure symbols/punctuation, and pure emoji are no longer sent to translation APIs (avoids spam/API calls).
 - **Voice changer**: built-in DSP presets/pitch and optional RVC HTTP bridge.
@@ -116,7 +127,7 @@ Important image/upload setting:
 
 ## License and Compliance
 
-- **Project code**: `LICENSE` — **MIT-No-Claude License** (MIT terms + No-Claude Addendum). Because of the addendum it is **not OSI-approved open source**; it is source-available under the terms in `LICENSE`. SPDX custom identifier: `LicenseRef-MIT-No-Claude`.
+- **Project code**: `LICENSE` — **MIT-No-Claude License** (MIT terms + No-Claude Addendum). Because of the No-Claude restriction it is **not an OSI-approved open-source license and this package is not an OSI open-source release**; it is a source-available release（源码公开版）governed only by the terms in `LICENSE`. SPDX custom identifier: `LicenseRef-MIT-No-Claude`. If you need an OSI-approved license or need to use the code with Claude/Anthropic tools, do not use this package without separate permission from the copyright holders.
 - **Third-party components**: see `THIRD_PARTY_NOTICES.md` and `THIRD_PARTY/`.
   - BepInEx / Doorstop: LGPL-2.1 (unmodified binaries only where a binary package includes them; corresponding source links provided).
   - HarmonyX, MonoMod, Mono.Cecil, Steamworks.NET, Newtonsoft.Json: MIT.
