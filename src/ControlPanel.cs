@@ -123,27 +123,35 @@ namespace DeadlyTrickTranslator
             GUILayout.EndHorizontal();
 
             string[] tabs = Zh
-                ? new[] { "翻译", "词典", "端点", "模型", "变声", "重连", "日志", "声明", "屏蔽词" }
-                : new[] { "Translation", "Glossary", "Endpoints", "Models", "Voice", "Reconnect", "Log", "Notice", "Filter" };
+                ? new[] { "翻译", "语音", "变声", "法庭AI", "API/赞助", "词典", "端点", "模型", "图片", "安全过滤", "管理", "重连", "日志", "声明" }
+                : new[] { "Translation", "Voice", "Voice FX", "Trial AI", "API/Keys", "Glossary", "LLM", "Models", "Images", "Security", "Admin", "Reconnect", "Log", "Notice" };
 
-            GUILayout.BeginHorizontal();
-            for (int i = 0; i < tabs.Length; i++)
+            for (int rowStart = 0; rowStart < tabs.Length; rowStart += 7)
             {
-                if (GUILayout.Toggle(_tab == i, tabs[i], GUI.skin.button)) _tab = i;
+                GUILayout.BeginHorizontal();
+                for (int i = rowStart; i < rowStart + 7 && i < tabs.Length; i++)
+                {
+                    if (GUILayout.Toggle(_tab == i, tabs[i], GUI.skin.button)) _tab = i;
+                }
+                GUILayout.EndHorizontal();
             }
-            GUILayout.EndHorizontal();
 
             try
             {
                 if (_tab == 0) DrawTranslate(store, cfg);
-                else if (_tab == 1) DrawGlossary(store);
-                else if (_tab == 2) DrawEndpoints(store);
-                else if (_tab == 3) DrawLocalModels(cfg);
-                else if (_tab == 4) DrawVoiceChanger(cfg);
-                else if (_tab == 5) DrawReconnect(cfg);
-                else if (_tab == 6) DrawLog();
-                else if (_tab == 7) DrawNotice();
-                else DrawChatFilter(cfg);
+                else if (_tab == 1) DrawVoiceConfig(store, cfg);
+                else if (_tab == 2) DrawVoiceChanger(cfg);
+                else if (_tab == 3) DrawTrialAISettings(store, cfg);
+                else if (_tab == 4) DrawApiSettings(store, cfg);
+                else if (_tab == 5) DrawGlossary(store);
+                else if (_tab == 6) DrawEndpoints(store);
+                else if (_tab == 7) DrawLocalModels(cfg);
+                else if (_tab == 8) DrawImageSettings(store, cfg);
+                else if (_tab == 9) DrawChatFilter(cfg);
+                else if (_tab == 10) DrawAdminSettings(store, cfg);
+                else if (_tab == 11) DrawReconnect(cfg);
+                else if (_tab == 12) DrawLog();
+                else DrawNotice();
             }
             catch (Exception e) { GUILayout.Label(Z("面板异常: ", "Panel error: ") + e.Message); }
 
@@ -152,18 +160,25 @@ namespace DeadlyTrickTranslator
 
         // ───────────────────────── 翻译 / Translation ─────────────────────────
 
-        private static void DrawTranslate(ConfigStore store, ModConfig cfg)
+        private static void DrawTranslate(ConfigStore store, ModConfig cfg) { DrawTranslateSections(store, cfg, 0); }
+        private static void DrawApiSettings(ConfigStore store, ModConfig cfg) { DrawTranslateSections(store, cfg, 1); }
+        private static void DrawVoiceConfig(ConfigStore store, ModConfig cfg) { DrawTranslateSections(store, cfg, 2); }
+
+        private static void DrawTranslateSections(ConfigStore store, ModConfig cfg, int section)
         {
             if (cfg.Translate == null) cfg.Translate = new TranslateConfig();
             if (cfg.Stt == null) cfg.Stt = new SttConfig();
             var t = cfg.Translate;
             var stt = cfg.Stt;
+            bool hadDeepL = !string.IsNullOrWhiteSpace(DeveloperKeys.GetUserDeepLKey(t));
+            bool hadStt = !string.IsNullOrWhiteSpace(stt.ApiKey);
             _scroll = GUILayout.BeginScrollView(_scroll);
-
+            bool changed = false;
+            if (section == 0)
+            {
             GUILayout.Label(Z(
                 "翻译模块（任何客户端可用、非主机可用、不受游戏版本限制；聊天框右侧有语言按钮，F8 快速开关）",
                 "Translation module (works for any client, non-host, any game version; language button on the right of chat box, F8 quick toggle)"));
-            bool changed = false;
             bool en = GUILayout.Toggle(t.Enabled, Z(t.Enabled ? "翻译：已开启" : "翻译：已关闭", t.Enabled ? "Translation: ON" : "Translation: OFF"));
             if (en != t.Enabled) { t.Enabled = en; changed = true; }
             bool o = GUILayout.Toggle(t.TranslateOutgoing, Z("发送时自动翻译为所选语言，并突破游戏字数上限", "Auto-translate outgoing messages to selected language and bypass the 100-char limit"));
@@ -265,12 +280,83 @@ namespace DeadlyTrickTranslator
 
             GUILayout.Space(4);
             string k;
-            k = Field("DeepL Free", t.DeepLFreeApiKey); if (k != (t.DeepLFreeApiKey ?? "")) { t.DeepLFreeApiKey = k; changed = true; }
-            k = Field("DeepL Pro", t.DeepLProApiKey); if (k != (t.DeepLProApiKey ?? "")) { t.DeepLProApiKey = k; changed = true; }
-            k = Field(Z("LLM 端点Id", "LLM Endpoint Id"), t.LlmEndpointId); if (k != (t.LlmEndpointId ?? "")) { t.LlmEndpointId = k; changed = true; }
-            k = Field(Z("LLM 模型", "LLM Model"), t.LlmModel); if (k != (t.LlmModel ?? "")) { t.LlmModel = k; changed = true; }
+            k = Field(Z("LLM 端点Id（仅当前翻译）", "LLM Endpoint Id (translation)"), t.LlmEndpointId); if (k != (t.LlmEndpointId ?? "")) { t.LlmEndpointId = k; changed = true; }
+            k = Field(Z("LLM 模型（仅当前翻译）", "LLM Model (translation)"), t.LlmModel); if (k != (t.LlmModel ?? "")) { t.LlmModel = k; changed = true; }
             GUILayout.Label(Z("LLM 翻译留空端点/模型时，自动沿用「端点/LLM」页的默认端点与模型。",
                 "Empty LLM endpoint/model falls back to the default endpoint/model on the Endpoints/LLM tab."));
+
+            bool fastMode = GUILayout.Toggle(t.FastMode, Z(
+                "快速模式（关闭 LLM 语音校准、FieldChat 回译校对等额外耗时环节，直接翻译以降低延迟）",
+                "Fast mode (skip LLM voice calibration, FieldChat back-translation proofreading and other extra latency steps; translate directly)"));
+            if (fastMode != t.FastMode) { t.FastMode = fastMode; changed = true; }
+            }
+
+            if (section == 1)
+            {
+            GUILayout.Label(Z("这里集中放置翻译 / 语音服务的凭据（DeepL Free、DeepL Pro、STT Ki 在「语音」页配置），以及与开发者赞助 Key 的冲突规则。",
+                "All translation/voice service credentials are grouped here (DeepL Free, DeepL Pro; STT Key is on the Voice tab), together with developer-sponsored key conflict rules."));
+            string k;
+            k = Field(Z("DeepL API Key（自动识别 Free/Pro）", "DeepL API Key (auto Free/Pro)"), t.DeepLApiKey);
+            if (k != (t.DeepLApiKey ?? "")) { t.DeepLApiKey = k; changed = true; }
+            string deeplKind = string.IsNullOrWhiteSpace(t.DeepLApiKey) ? Z("（未配置）", "(not set)") : (DeveloperKeys.IsDeepLFreeKey(t.DeepLApiKey) ? Z("自动识别：DeepL Free（:fx 后缀）", "Detected: DeepL Free (:fx)") : Z("自动识别：DeepL Pro", "Detected: DeepL Pro"));
+            GUILayout.Label(Z("当前 DeepL 配置：", "Current DeepL key type: ") + deeplKind + Z("；无需分别填写 Free/Pro，避免冲突。", "; no separate Free/Pro fields needed."));
+            GUILayout.Label(Z("自己的 Key 不会上传到任何本项目服务器，仅保存在本地配置中。",
+                "Your own keys are stored only in your local config and never uploaded to any project server."));
+
+            // 开发者赞助 API Key（DeepL Free + 硅基流动 STT 默认模型）
+            GUILayout.Space(4);
+            bool hasOwnKey = DeveloperKeys.HasAnyOwnKey(t, stt);
+            bool justConfiguredOwn = (!hadDeepL && !string.IsNullOrWhiteSpace(DeveloperKeys.GetUserDeepLKey(t)))
+                || (!hadStt && !string.IsNullOrWhiteSpace(stt.ApiKey));
+            // 用户刚配置自己的 Key：自动关闭赞助 Key；用户之后仍可手动打开（手动打开时不使用但不清除自己的 Key）
+            if (justConfiguredOwn)
+            {
+                t.UseDeveloperSponsoredKeys = false;
+                t.SponsoredManualOverride = false;
+                changed = true;
+            }
+            if (hasOwnKey && t.UseDeveloperSponsoredKeys && !t.SponsoredManualOverride)
+            {
+                t.UseDeveloperSponsoredKeys = false;
+                changed = true;
+            }
+            bool useDevKeys = GUILayout.Toggle(t.UseDeveloperSponsoredKeys, Z(
+                "使用开发者赞助支持的 API Key（DeepL Free 翻译 + 硅基流动 STT 默认免费模型 SenseVoiceSmall，自动分流轮换；公益性质，不保证可用性/额度/稳定，可能随时失效）",
+                "Use developer-sponsored API keys (DeepL Free + SiliconFlow default STT SenseVoiceSmall, auto-rotated; public-benefit keys, not guaranteed availability/quota/stability)"));
+            if (useDevKeys != t.UseDeveloperSponsoredKeys)
+            {
+                t.UseDeveloperSponsoredKeys = useDevKeys;
+                t.SponsoredManualOverride = useDevKeys && hasOwnKey;
+                changed = true;
+            }
+            if (hasOwnKey && t.UseDeveloperSponsoredKeys)
+                GUILayout.Label(Z("已手动启用开发者赞助 Key：将忽略并屏蔽你配置的自有 Key（不会清除配置）；关闭本开关后立即恢复使用你的自有 Key。",
+                    "Developer-sponsored keys manually enabled: your own configured key is ignored (not deleted); turn this OFF to use your own key again."));
+            else if (hasOwnKey)
+                GUILayout.Label(Z("检测到你已配置自己的 DeepL Free / DeepL Pro / STT Key，赞助 Key 已自动关闭；仍可手动打开（打开后会忽略但不清除你的 Key）。",
+                    "Your own DeepL Free / DeepL Pro / STT key was detected; sponsored keys are auto-disabled. You may still enable manually (your key is ignored but not deleted)."));
+            GUILayout.Label(Z("开发者赞助 Key 为公益免费共享：不保证可用性、额度、速度与稳定性，可能随时耗尽/失效/更换；请勿滥用。所有请求会发送给对应第三方服务（DeepL / SiliconFlow）。",
+                "Developer-sponsored keys are public-benefit free shared keys: availability, quota, speed and stability are NOT guaranteed and may expire/change at any time; do not abuse. Requests go to third-party services (DeepL / SiliconFlow)."));
+            GUILayout.Label(Z("开发者赞助 Key 仅覆盖 DeepL Free 翻译与硅基流动 STT 默认免费模型 SenseVoiceSmall，不用于 LLM；启用后日志会提示使用的 Key 编号或回退来源。",
+                "Developer-sponsored keys cover only DeepL Free translation and SiliconFlow default STT model SenseVoiceSmall; never used for LLM. Logs report the key number used or fallback source."));
+            }
+
+            if (section == 2)
+            {
+            bool hasOwnKey = DeveloperKeys.HasAnyOwnKey(t, stt);
+            bool justConfiguredOwn = (!hadDeepL && !string.IsNullOrWhiteSpace(DeveloperKeys.GetUserDeepLKey(t)))
+                || (!hadStt && !string.IsNullOrWhiteSpace(stt.ApiKey));
+            if (justConfiguredOwn)
+            {
+                t.UseDeveloperSponsoredKeys = false;
+                t.SponsoredManualOverride = false;
+                changed = true;
+            }
+            if (hasOwnKey && t.UseDeveloperSponsoredKeys && !t.SponsoredManualOverride)
+            {
+                t.UseDeveloperSponsoredKeys = false;
+                changed = true;
+            }
 
             // STT
             GUILayout.Space(8);
@@ -321,27 +407,59 @@ namespace DeadlyTrickTranslator
             if (mr != stt.MaxRetries) { stt.MaxRetries = mr; changed = true; }
             GUILayout.Label(stt.MaxRetries.ToString(), GUILayout.Width(30));
             GUILayout.EndHorizontal();
-            GUILayout.Label(Z("自己语音翻译流程：STT 识别 → LLM 校准识别错误（词典 + 最近对话上下文）→ 所选翻译引擎翻译 → 自动发送；LLM 翻译语音时同样结合词典与上下文校准。",
-                "Own-voice flow: STT -> LLM calibrates STT errors (glossary + recent context) -> selected translation engine -> auto-send. LLM translation of voice also uses glossary + context."));
+            GUILayout.Label(Z("自己语音翻译流程：STT 识别 →（非快速/非官方Key模式）LLM 校准识别错误（词典 + 最近对话上下文）→ 所选翻译引擎翻译 → 自动发送；快速模式或开发者官方 Key 模式下跳过独立 LLM 校准。",
+                "Own-voice flow: STT -> (normal mode) LLM calibrates STT errors (glossary + recent context) -> selected translation engine -> auto-send. Fast Mode or developer-key mode skips separate LLM calibration."));
+            }
 
+            if (section == 0)
+            {
             // 测试
             GUILayout.Space(6);
-            GUILayout.Label(Z("测试翻译（当前引擎，目标语言：", "Test translation (current engine, target language: ") + effName + "）");
+            string testEff = Translation.EffectiveTarget(t);
+            var testLang = Translation.FindLang(testEff);
+            string testEffName = testLang != null ? LangNameOf(testLang) : testEff;
+            GUILayout.Label(Z("测试翻译（当前引擎，目标语言：", "Test translation (current engine, target language: ") + testEffName + "）");
             _testText = GUILayout.TextField(_testText ?? "");
             GUILayout.BeginHorizontal();
             if (GUILayout.Button(Z("测试翻译", "Test"), GUILayout.Width(100)))
             {
                 SaveCfg(store);
                 _testResult = Z("翻译中…", "Translating...");
-                Translation.TestTranslate(_testText, eff, r => { _testResult = r; });
+                Translation.TestTranslate(_testText, testEff, r => { _testResult = r; });
             }
             GUILayout.Label(Z("结果：", "Result: ") + (_testResult ?? ""));
             GUILayout.EndHorizontal();
+            }
 
             GUILayout.Space(8);
             GUILayout.BeginHorizontal();
             if (GUILayout.Button(Z("保存并热加载", "Save & hot reload"))) { SaveCfg(store); changed = false; }
-            if (GUILayout.Button(Z("切换翻译总开关（F8）", "Toggle translation (F8)"))) { TranslationUI.ToggleEnabled(); }
+            if (section == 0 && GUILayout.Button(Z("切换翻译总开关（F8）", "Toggle translation (F8)"))) { TranslationUI.ToggleEnabled(); }
+            GUILayout.EndHorizontal();
+            if (changed) GUILayout.Label(Z("（有未保存修改，点击「保存并热加载」生效）", "(unsaved changes: click Save & hot reload)"));
+            GUILayout.EndScrollView();
+        }
+
+        private static void DrawTrialAISettings(ConfigStore store, ModConfig cfg)
+        {
+            if (cfg.Translate == null) cfg.Translate = new TranslateConfig();
+            var t = cfg.Translate;
+            bool changed = false;
+            _scroll = GUILayout.BeginScrollView(_scroll);
+            GUILayout.Label(Z("法庭辩论 AI 分析（Trial/Discuss 阶段左上角按钮「AI 汇总分析 / 投票建议」）",
+                "Trial debate AI analysis (button on top-left during Trial/Discuss: AI Debate Analysis)"), GUILayout.ExpandWidth(true));
+            GUILayout.Label(Z("分析结果先显示【结论】（建议投票对象 + 0-100 置信度），再显示【分析】（发言摘要、矛盾疑点、可信度排序、理由、风险）。AI 分析使用「端点/LLM」页的 LLM 配置；未配置时尝试本地 llama 模型。",
+                "Results show [Conclusion] first (recommended player + 0-100 confidence), then [Analysis] (speaker summaries, contradictions, credibility, reasons, risks). AI analysis uses the LLM configured on the Endpoints/LLM tab; falls back to local llama if available."), GUILayout.ExpandWidth(true));
+            GUILayout.Space(8);
+            bool trialAutoVote = GUILayout.Toggle(t.TrialAutoVote, Z(
+                "投票托管：在投票阶段结合「辩论聊天中的讨论共识（大家讨论出投谁/归票谁）」与「AI 分析结论」加权自动投票，防止分票；AI 置信度 ≥90 时可投 AI 推理对象；仅使用辩论聊天内容，不读取投票结果/他人未公开投票数据",
+                "Auto-vote concierge: in VotePhase, weight the debate-chat consensus (who players propose to vote out) with the AI analysis conclusion to auto-vote and avoid split votes; if AI confidence >=90 it may vote the AI-reasoned target; uses debate chat content only, never reads vote results/hidden ballots"));
+            if (trialAutoVote != t.TrialAutoVote) { t.TrialAutoVote = trialAutoVote; changed = true; }
+            GUILayout.Label(Z("托管必须手动打开才生效；若辩论阶段未点分析，进入投票阶段会自动触发一次分析。投票前会扫描辩论聊天中明确提议投/归票的玩家（排除“不投/别投”否定句）并计入权重；不读取游戏投票箱、TrialMirror 等未公开投票数据。",
+                "Auto-vote only works when manually enabled. If no analysis was run during discussion, one is triggered automatically in VotePhase. Before voting it scans debate chat for explicit vote proposals (excluding negations like don't vote) and weights them; it never reads vote boxes, TrialMirror or other non-public ballot data."), GUILayout.ExpandWidth(true));
+            GUILayout.Space(8);
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button(Z("保存并热加载", "Save & hot reload"))) { SaveCfg(store); changed = false; }
             GUILayout.EndHorizontal();
             if (changed) GUILayout.Label(Z("（有未保存修改，点击「保存并热加载」生效）", "(unsaved changes: click Save & hot reload)"));
             GUILayout.EndScrollView();
@@ -832,14 +950,20 @@ namespace DeadlyTrickTranslator
 
         // ───────────────────────── 屏蔽词 / Chat Word Filter ─────────────────────────
 
-        private static void DrawChatFilter(ModConfig cfg)
+        private static void DrawChatFilter(ModConfig cfg) { DrawChatFilterSections(cfg, 0); }
+        private static void DrawImageSettings(ConfigStore store, ModConfig cfg) { DrawChatFilterSections(cfg, 1); }
+        private static void DrawAdminSettings(ConfigStore store, ModConfig cfg) { DrawChatFilterSections(cfg, 2); }
+
+        private static void DrawChatFilterSections(ModConfig cfg, int section)
         {
             _scroll = GUILayout.BeginScrollView(_scroll);
+            bool isHost = false;
+            try { isHost = Gate.HostActive(); } catch { }
+            if (section == 0)
+            {
             // ── 安全检测（主机端优先处理 + 客户端可选二次检查） ──
             GUILayout.BeginVertical(GUI.skin.box);
             GUILayout.Label(Z("安全检测（链接 / 外链图片 / 图片文件）", "Security scanning (links / external images / image files)"), GUILayout.ExpandWidth(true));
-            bool isHost = false;
-            try { isHost = Gate.HostActive(); } catch { }
             if (isHost)
             {
                 GUILayout.Label(Z("当前为主机端：安全检查强制开启（不可关闭），主机端检查通过后才转发给客户端。",
@@ -868,11 +992,13 @@ namespace DeadlyTrickTranslator
             GUILayout.Label(Z("可选：填写免费申请的 VirusTotal API Key（virustotal.com 免费注册），对 URL/文件哈希做信誉查询（同步等待结果后再显示内容，只查询不上传文件）。",
                 "Optional: free VirusTotal API key; URL/file-hash reputation lookup (waits for result before showing content; queries only, never uploads files)."), GUILayout.ExpandWidth(true));
             GUILayout.EndVertical();
+            }
 
-            GUILayout.Space(6);
+            if (section == 1)
+            {
             // 主机端图片开关
             GUILayout.BeginVertical(GUI.skin.box);
-            GUILayout.Label(Z("图片发送功能（主机端开关）", "Image sending (host toggle)"), GUILayout.ExpandWidth(true));
+            GUILayout.Label(Z("图片发送功能（图片/图床）", "Image sending (images / image host)"), GUILayout.ExpandWidth(true));
             bool imageHostEn = GUILayout.Toggle(cfg.ImageHostEnabled, Z("启用第三方图床（freeimage.host / iili.io，其他玩家从外链下载；上传失败自动回退 Steam/局域网）",
                 "Enable third-party image host (freeimage.host / iili.io; others download from URL; falls back to Steam/LAN on failure)"));
             if (imageHostEn != cfg.ImageHostEnabled) cfg.ImageHostEnabled = imageHostEn;
@@ -898,6 +1024,12 @@ namespace DeadlyTrickTranslator
             {
                 GUILayout.Label(Z("当前图片发送由主机端开关控制（本地无法修改）。", "Image sending is controlled by the host's toggle."), GUILayout.ExpandWidth(true));
             }
+            GUILayout.EndVertical();
+            }
+
+            if (section == 2)
+            {
+            GUILayout.BeginVertical(GUI.skin.box);
             // 管理员名单
             GUILayout.Label(Z("管理员名单（每行一个玩家名；仅主机可设置；按添加顺序为继承顺位；管理员可在聊天输入 !kick 玩家名 或 !start，或直接在下方列表操作）",
                 "Admin list (one player name per line; host editable; order = priority; admins can use !kick/!start or buttons below)"), GUILayout.ExpandWidth(true));
@@ -968,7 +1100,10 @@ namespace DeadlyTrickTranslator
             GUILayout.Label(Z("聊天指令：!help 查看指令（! 与 ！均可）；!kick 玩家名 / !start 管理员可用；!img on|off 主机可用。",
                 "Chat commands: !help; !kick <name> / !start for admins; !img on|off for host."), GUILayout.ExpandWidth(true));
             GUILayout.EndVertical();
+            }
 
+            if (section == 0)
+            {
             GUILayout.Space(6);
             GUILayout.Label(Z("主机端自定义屏蔽词（仅房主对局生效，覆盖普通聊天 / 设备聊天 / 队伍内通信）",
                 "Host-side custom blocked words (host only; applies to normal chat / device chat / team radio)"));
@@ -1010,6 +1145,12 @@ namespace DeadlyTrickTranslator
             GUILayout.EndVertical();
             GUILayout.Label(Z("说明：自定义屏蔽词命中时，主机端会把该消息内容替换为拦截提示后再广播（默认使用游戏官方 ChatFiltered 提示文本，也可自定义）；清空官方屏蔽词仅影响主机端本机的官方 ChatFilter 列表。",
                 "Note: when a custom blocked word hits, the host replaces the message with the block prompt before broadcasting (defaults to the official ChatFiltered text). Clearing official words only affects the official ChatFilter list on the host."), GUILayout.ExpandWidth(true));
+            }
+            if (section != 0)
+            {
+                GUILayout.Space(8);
+                if (GUILayout.Button(Z("保存并热加载", "Save & hot reload"))) SaveCfg(Plugin.Store);
+            }
             GUILayout.EndScrollView();
         }
 
@@ -1104,6 +1245,19 @@ namespace DeadlyTrickTranslator
             style.wordWrap = true;
             style.richText = false;
             GUILayout.Label(Z(NoticeZh, NoticeEn), style);
+            GUILayout.Space(8);
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button(Z("GitHub 项目主页", "GitHub Repository"), GUILayout.Width(180)))
+                UpdateChecker.OpenGitHub();
+            if (GUILayout.Button(UpdateChecker.Checking ? Z("检查中...", "Checking...") : Z("检查更新", "Check for Updates"), GUILayout.Width(150)))
+                UpdateChecker.CheckAsync(true);
+            if (!string.IsNullOrWhiteSpace(UpdateChecker.LatestUrl) && GUILayout.Button(Z("打开 Release 页面", "Open Release Page"), GUILayout.Width(190)))
+                UpdateChecker.OpenReleasePage();
+            GUILayout.EndHorizontal();
+            GUILayout.Label("GitHub: " + UpdateChecker.GitHubUrl, style);
+            string updateStatus = Z(UpdateChecker.StatusZh, UpdateChecker.StatusEn);
+            if (!string.IsNullOrWhiteSpace(updateStatus))
+                GUILayout.Label((UpdateChecker.HasUpdate ? Z("【发现新版本】", "[Update available] ") : "") + updateStatus, style);
             GUILayout.Space(8);
             if (GUILayout.Button(Z("返回顶部", "Back to top"), GUILayout.Width(140))) _scroll = Vector2.zero;
             GUILayout.EndScrollView();

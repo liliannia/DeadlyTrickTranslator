@@ -1,6 +1,7 @@
 {
   "ModuleLlmLog": true,
   "ReconnectTakeoverEnabled": true,
+  "AutoCheckUpdates": true,
   "DefaultEndpointId": "default",
   "LlmMaxConcurrent": 2,
   "LlmMinGapSec": 0.6,
@@ -34,11 +35,14 @@
     "UseLlm": false,
     "LlmEndpointId": "",
     "LlmModel": "",
-    "DeepLFreeApiKey": "",
-    "DeepLProApiKey": "",
+    "DeepLApiKey": "",
     "NoTranslate": false,
     "TranslateVoiceIncoming": true,
-    "TranslateOwnVoice": false
+    "TranslateOwnVoice": false,
+    "UseDeveloperSponsoredKeys": true,
+    "SponsoredManualOverride": false,
+    "TrialAutoVote": false,
+    "FastMode": false
   },
   "VoiceChangerEnabled": false,
   "VoiceChangerPreset": "girl",

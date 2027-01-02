@@ -72,6 +72,9 @@ namespace DeadlyTrickTranslator
         public bool UseLlm { get; set; } = false;
         public string LlmEndpointId { get; set; } = "";
         public string LlmModel { get; set; } = "";
+        /// <summary>统一 DeepL API Key：以 :fx 结尾自动识别为 DeepL Free，否则识别为 DeepL Pro。</summary>
+        public string DeepLApiKey { get; set; } = "";
+        // 旧版字段保留仅用于自动迁移兼容，UI 只提供一个合并后的 DeepL Key 输入框
         public string DeepLFreeApiKey { get; set; } = "";
         public string DeepLProApiKey { get; set; } = "";
         public bool NoTranslate { get; set; } = false;
@@ -79,12 +82,22 @@ namespace DeadlyTrickTranslator
         public bool TranslateVoiceIncoming { get; set; } = true;
         /// <summary>同时识别自己的语音，并自动翻译为发送目标语言（仅本机显示，不发送）。</summary>
         public bool TranslateOwnVoice { get; set; } = false;
+        /// <summary>使用开发者赞助的 DeepL Free / 硅基流动 STT 公共 Key（默认开启；用户自己配置任一相关 Key 后自动关闭且不可开启）。</summary>
+        public bool UseDeveloperSponsoredKeys { get; set; } = true;
+        /// <summary>用户是否手动开启过开发者赞助 Key（true 时即使自己配置了 Key 也继续使用赞助 Key，但不清除用户配置；关闭后恢复用户 Key）。</summary>
+        public bool SponsoredManualOverride { get; set; } = false;
+        /// <summary>法庭辩论 AI 分析后的自动投票托管（仅投票阶段且本地玩家有投票权时生效；默认关闭）。</summary>
+        public bool TrialAutoVote { get; set; } = false;
+        /// <summary>快速模式：跳过 LLM 语音校准、FieldChat 回译校对等额外耗时环节，直接翻译以降低延迟。</summary>
+        public bool FastMode { get; set; } = false;
     }
 
     public class ModConfig
     {
         public bool ModuleLlmLog { get; set; } = true;
         public bool ReconnectTakeoverEnabled { get; set; } = true;
+        /// <summary>启动后自动从 GitHub Release 检查更新（默认开启）。</summary>
+        public bool AutoCheckUpdates { get; set; } = true;
         public string DefaultEndpointId { get; set; } = "default";
         public int LlmMaxConcurrent { get; set; } = 2;
         public float LlmMinGapSec { get; set; } = 0.6f;
@@ -288,6 +301,28 @@ namespace DeadlyTrickTranslator
                 if (string.IsNullOrWhiteSpace(Config.Translate.NativeLanguage)) Config.Translate.NativeLanguage = "zh-CN";
                 if (string.IsNullOrWhiteSpace(Config.Translate.TargetLanguage)) Config.Translate.TargetLanguage = "en";
                 if (string.IsNullOrWhiteSpace(Config.Translate.LastQuickLanguage)) Config.Translate.LastQuickLanguage = "en";
+                // 旧版 DeepL Free/Pro 两个 Key 字段自动迁移到统一 DeepLApiKey
+                if (string.IsNullOrWhiteSpace(Config.Translate.DeepLApiKey))
+                {
+                    string proOld = (Config.Translate.DeepLProApiKey ?? "").Trim();
+                    string freeOld = (Config.Translate.DeepLFreeApiKey ?? "").Trim();
+                    if (!string.IsNullOrEmpty(proOld)) Config.Translate.DeepLApiKey = proOld;
+                    else if (!string.IsNullOrEmpty(freeOld)) Config.Translate.DeepLApiKey = freeOld;
+                }
+                Config.Translate.DeepLFreeApiKey = "";
+                Config.Translate.DeepLProApiKey = "";
+                // 旧版 DeepL Free/Pro 独立引擎合并为统一 deepl（按 Key 后缀自动识别）
+                string pLegacy = (Config.Translate.Provider ?? "").Trim().ToLowerInvariant();
+                if (pLegacy == "deepl-free" || pLegacy == "deepl-pro" || pLegacy == "deepl")
+                {
+                    Config.Translate.Provider = "deepl";
+                    Config.Translate.UseLlm = false;
+                }
+                // 自己有 Key 且从未手动开启过赞助 Key 时，自动关闭赞助 Key（手动开启过则尊重用户选择）
+                if (Config.Translate.UseDeveloperSponsoredKeys && !Config.Translate.SponsoredManualOverride
+                    && (!string.IsNullOrWhiteSpace(Config.Translate.DeepLApiKey)
+                        || !string.IsNullOrWhiteSpace(Config.Stt.ApiKey)))
+                    Config.Translate.UseDeveloperSponsoredKeys = false;
                 if (File.Exists(EpPath))
                 {
                     var e = JsonConvert.DeserializeObject<LlmStore>(File.ReadAllText(EpPath, Encoding.UTF8));

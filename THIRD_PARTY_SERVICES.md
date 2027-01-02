@@ -28,6 +28,7 @@ local BepInEx config unless the user shares them.
 
 ## Translation / LLM / STT Notes
 
+- **Developer-sponsored keys**: v1.0.8-beta embeds encrypted developer-sponsored DeepL Free keys (5, auto-rotated with cooldown; fallback Google/Bing if all fail) and SiliconFlow keys (5, auto-rotated; **only for STT with the default free model `FunAudioLLM/SenseVoiceSmall`, never used for LLM**; fallback local Whisper if all fail). Keys are stored as AES-256-CBC + HMAC-SHA256 ciphertext with fragmented runtime key reconstruction; 256-bit symmetric crypto gives ~128-bit quantum resistance (Grover), but a client-side mod must decrypt locally, so determined reverse engineering can still extract them. True secrecy requires a server-side proxy. These developer keys are **public-benefit free shared keys, not guaranteed for availability/quota/speed/stability**, may expire or be rotated at any time, and must not be abused. F9 API/Keys tab toggle: default ON; auto-disabled once when the user configures their own key, but can be manually re-enabled; manual ON ignores (without deleting) the user's configured key; OFF restores the user's key. Invalid developer keys are skipped/logged by number (no user key is auto-disabled).
 - Google/Bing free endpoints are public web endpoints without an SLA and may
   change or break; users can switch to DeepL, LLM, or local models in F9.
 - API keys and tokens are not committed to this repository; `config_template`

@@ -70,7 +70,7 @@ namespace DeadlyTrickTranslator
                 if (!schedule) return;
 
                 var cfg = Translation.Cfg;
-                if (cfg == null) return;
+                if (cfg == null || cfg.FastMode) return; // 快速模式跳过回译校对额外请求
                 string native = Translation.NativeLang(cfg);
                 if (string.IsNullOrWhiteSpace(native)) return;
                 // 把「发出去的目标语言译文」再翻译回母语（回译），而不是记录发送前的原话

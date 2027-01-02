@@ -117,24 +117,38 @@ namespace DeadlyTrickTranslator
                 if (baseUrl.Length == 0) baseUrl = "https://api.siliconflow.cn/v1";
                 string url = baseUrl + "/audio/transcriptions";
                 string model = string.IsNullOrWhiteSpace(stt.Model) ? "FunAudioLLM/SenseVoiceSmall" : stt.Model.Trim();
-                int maxRetries = Mathf.Clamp(stt.MaxRetries, 0, 4);
+                bool fastMode = cfgNow != null && cfgNow.Translate != null && cfgNow.Translate.FastMode;
+                int maxRetries = fastMode ? 0 : Mathf.Clamp(stt.MaxRetries, 0, 4);
                 string lowerBase = baseUrl.ToLowerInvariant();
-                bool cloudConfigured = !string.IsNullOrWhiteSpace(stt.ApiKey) || lowerBase.Contains("localhost") || lowerBase.Contains("127.0.0.1");
+                bool sponsoredStt;
+                var sttKeys = DeveloperKeys.GetSttKeys(stt, cfgNow.Translate, baseUrl, model, out sponsoredStt);
+                bool cloudConfigured = sttKeys.Count > 0 || lowerBase.Contains("localhost") || lowerBase.Contains("127.0.0.1");
 
                 bool success = false;
                 string recognized = "";
                 long lastCode = 0;
                 string lastErr = "";
-                for (int attempt = 0; cloudConfigured && attempt <= maxRetries; attempt++)
+                int keyAttempts = sttKeys.Count > 0 ? Math.Min(sttKeys.Count, fastMode ? 2 : 3) : 1;
+                int totalAttempts = Math.Max(keyAttempts, maxRetries + 1);
+                if (fastMode) totalAttempts = Math.Min(totalAttempts, 2);
+                // 正常模式也最多 3 次，避免 5 个 Key 全失效/网络超时时串行等待过久；失效 Key 已进入冷却会被自动跳过
+                totalAttempts = Math.Min(totalAttempts, 3);
+                for (int attempt = 0; cloudConfigured && attempt < totalAttempts; attempt++)
                 {
-                    if (attempt > 0)
+                    if (attempt > 0 && (sttKeys.Count <= 1 || attempt % sttKeys.Count == 0))
                     {
-                        float delay = 0.8f * attempt * attempt;
-                        yield return new WaitForSecondsRealtime(delay);
+                        if (fastMode) yield return new WaitForSecondsRealtime(0.15f);
+                        else
+                        {
+                            int cycle = attempt / Math.Max(1, sttKeys.Count) + 1;
+                            float delay = 0.8f * cycle * cycle;
+                            yield return new WaitForSecondsRealtime(delay);
+                        }
                     }
                     UnityWebRequest req = null;
                     long code = 0;
                     string err = "";
+                    string key = sttKeys.Count > 0 ? sttKeys[attempt % sttKeys.Count] : "";
                     try
                     {
                         var form = new List<IMultipartFormSection>
@@ -144,9 +158,8 @@ namespace DeadlyTrickTranslator
                         };
                         if (!string.IsNullOrWhiteSpace(stt.Language)) form.Add(new MultipartFormDataSection("language", stt.Language.Trim()));
                         req = UnityWebRequest.Post(url, form);
-                        string key = (stt.ApiKey ?? "").Trim();
-                        if (key.Length > 0) req.SetRequestHeader("Authorization", "Bearer " + key);
-                        req.timeout = 25;
+                        if (!string.IsNullOrWhiteSpace(key)) req.SetRequestHeader("Authorization", "Bearer " + key);
+                        req.timeout = 12;
                     }
                     catch (Exception e) { err = e.Message; }
 
@@ -165,10 +178,12 @@ namespace DeadlyTrickTranslator
                                 rec = (rec ?? "").Trim().Trim('"', '。');
                                 if (rec.Length > 0) recognized = rec;
                                 success = true;
+                                if (!string.IsNullOrWhiteSpace(key)) DeveloperKeys.MarkSuccess(key);
                             }
                             else
                             {
                                 err = req.error ?? ("HTTP " + code);
+                                if (!string.IsNullOrWhiteSpace(key)) DeveloperKeys.MarkFailure(key, (int)code);
                             }
                         }
                         catch (Exception e) { err = e.Message; }
@@ -178,8 +193,8 @@ namespace DeadlyTrickTranslator
                     if (success) break;
                     lastCode = code;
                     lastErr = err;
-                    // 4xx（除 429 限流）通常重试无意义
-                    bool retryable = code == 0 || code == 429 || code >= 500;
+                    // 4xx（除 401/403/429 外）通常重试/换 Key 无意义；401/403 换下一个赞助 Key
+                    bool retryable = code == 0 || code == 429 || code == 401 || code == 403 || code >= 500;
                     if (!retryable) break;
                 }
 
@@ -264,6 +279,7 @@ namespace DeadlyTrickTranslator
                     DebugLog.Add("STT", ownEnabled ? "本机语音识别已启用（翻译开启、未勾选原文直发）" : "本机语音识别已停用（未开启翻译 / 关闭发送翻译 / 已勾选原文直发）");
                 }
                 bool cloudStt = !string.IsNullOrWhiteSpace(stt.ApiKey)
+                    || DeveloperKeys.HasSponsoredStt(stt, cfg.Translate, stt.BaseUrl, stt.Model)
                     || (!string.IsNullOrEmpty(stt.BaseUrl) && (stt.BaseUrl.IndexOf("localhost", StringComparison.OrdinalIgnoreCase) >= 0 || stt.BaseUrl.IndexOf("127.0.0.1", StringComparison.Ordinal) >= 0));
                 bool localStt = LocalModels.WhisperAvailable();
                 if (!ownEnabled || (!cloudStt && !localStt))

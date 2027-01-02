@@ -99,8 +99,8 @@ namespace DeadlyTrickTranslator
             new TranslateLang("tl",    "", "菲律宾语", "Filipino", "", "fil", false, G, B, false),
         };
 
-        public static readonly string[] Providers = { "google", "bing", "deepl-free", "deepl-pro", "llm" };
-        public static readonly string[] ProviderNames = { "Google（免费）", "Bing（免费）", "DeepL Free", "DeepL Pro", "LLM 模型" };
+        public static readonly string[] Providers = { "google", "bing", "deepl", "llm" };
+        public static readonly string[] ProviderNames = { "Google（免费）", "Bing（免费）", "DeepL（自动识别 Free/Pro）", "LLM 模型" };
 
         private static readonly HttpClient Http = CreateHttp();
         private static HttpClient CreateHttp()
@@ -428,7 +428,8 @@ namespace DeadlyTrickTranslator
             if (cfg == null) return "google";
             if (IsLlmMode(cfg)) return "llm";
             string p = (cfg.Provider ?? "google").Trim().ToLowerInvariant();
-            if (p == "deepl-free" || p == "deepl-pro" || p == "bing" || p == "google") return p;
+            if (p == "deepl-free" || p == "deepl-pro") return "deepl";
+            if (p == "deepl" || p == "bing" || p == "google") return p;
             return "google";
         }
 
@@ -440,7 +441,7 @@ namespace DeadlyTrickTranslator
             if (p == "llm") return true;
             if (p == "google") return lang.GoogleSupported;
             if (p == "bing") return lang.BingSupported;
-            if (p == "deepl-free" || p == "deepl-pro") return lang.DeepLSupported;
+            if (p == "deepl" || p == "deepl-free" || p == "deepl-pro") return lang.DeepLSupported;
             return true;
         }
 
@@ -879,7 +880,8 @@ namespace DeadlyTrickTranslator
             if (Cache.TryGetValue(key, out hit)) result = hit;
             else
             {
-                result = await TranslateText(job.Text, job.Target, cfg, true).ConfigureAwait(false);
+                bool voiceEnhance = !(cfg.FastMode || cfg.UseDeveloperSponsoredKeys);
+                result = await TranslateText(job.Text, job.Target, cfg, voiceEnhance).ConfigureAwait(false);
                 if (string.IsNullOrWhiteSpace(result)) return;
                 CacheStore(key, result);
             }
@@ -894,17 +896,33 @@ namespace DeadlyTrickTranslator
             string calibrated = text;
             var sw = Stopwatch.StartNew();
             string result = null;
+            bool skipCalibration = cfg.FastMode || cfg.UseDeveloperSponsoredKeys;
 
             if (IsLlmMode(cfg))
             {
-                // LLM 翻译模式：一次请求完成「STT 纠错 + 翻译」，避免 校准+翻译 两次串行 LLM 调用
-                try { result = await LlmTranslateVoiceCombined(text, target, cfg).ConfigureAwait(false); }
-                catch (Exception e) { Plugin.LogOnce("trans.ownvoice.combined", e); }
-                if (string.IsNullOrWhiteSpace(result))
+                if (skipCalibration)
                 {
-                    try { result = await LlmTranslate(text, target, FindLang(NormalizeLang(target)), cfg, true).ConfigureAwait(false); }
+                    // 快速模式/开发者官方 Key 模式：不做纠错校准，直接按所选 LLM 翻译一次（不保证用户配置了 LLM 时也可快速走其他回退）
+                    try { result = await LlmTranslate(text, target, FindLang(NormalizeLang(target)), cfg, false).ConfigureAwait(false); }
                     catch (Exception e) { Plugin.LogOnce("trans.ownvoice", e); }
                 }
+                else
+                {
+                    // LLM 翻译模式：一次请求完成「STT 纠错 + 翻译」，避免 校准+翻译 两次串行 LLM 调用
+                    try { result = await LlmTranslateVoiceCombined(text, target, cfg).ConfigureAwait(false); }
+                    catch (Exception e) { Plugin.LogOnce("trans.ownvoice.combined", e); }
+                    if (string.IsNullOrWhiteSpace(result))
+                    {
+                        try { result = await LlmTranslate(text, target, FindLang(NormalizeLang(target)), cfg, true).ConfigureAwait(false); }
+                        catch (Exception e) { Plugin.LogOnce("trans.ownvoice", e); }
+                    }
+                }
+            }
+            else if (skipCalibration)
+            {
+                // 快速模式 / 开发者官方 Key 模式：STT 不经过 LLM 校准，直接翻译原始识别文本（避免没有 LLM 时等待/失败）
+                try { result = await TranslateText(text, target, cfg, false).ConfigureAwait(false); }
+                catch (Exception e) { Plugin.LogOnce("trans.ownvoice", e); }
             }
             else
             {
@@ -1458,7 +1476,7 @@ namespace DeadlyTrickTranslator
             string provider = NormalizedProvider(cfg);
             bool targetChinese = IsChineseLang(target);
 
-            string result;
+            string result = null;
             if (provider == "llm")
             {
                 result = await LlmTranslate(text, target, lang, cfg, voice).ConfigureAwait(false);
@@ -1470,11 +1488,24 @@ namespace DeadlyTrickTranslator
                 string input = targetChinese ? Glossary.ToStandard(text, true) : Glossary.ToEnglish(text);
                 switch (provider)
                 {
-                    case "deepl-free":
-                        result = await DeepLTranslate(input, lang, cfg.DeepLFreeApiKey, true).ConfigureAwait(false);
-                        break;
-                    case "deepl-pro":
-                        result = await DeepLTranslate(input, lang, cfg.DeepLProApiKey, false).ConfigureAwait(false);
+                    case "deepl":
+                        // 统一 DeepL 引擎：自建 Key 自动按 :fx 后缀识别 Free/Pro；启用开发者赞助时只用开发者 Free Key 池
+                        var deeplKeys = DeveloperKeys.GetDeepLFreeKeys(cfg);
+                        bool deepLFreeEndpoint = true;
+                        if (!cfg.UseDeveloperSponsoredKeys)
+                        {
+                            string userDeepLKey = DeveloperKeys.GetUserDeepLKey(cfg);
+                            deepLFreeEndpoint = DeveloperKeys.IsDeepLFreeKey(userDeepLKey);
+                        }
+                        // 最多尝试 2 个 Key，失败立即回退 Google/Bing，避免多个失效/黑洞 Key 串行等待导致体感很慢
+                        int maxDeepLAttempts = Math.Min(2, deeplKeys.Count);
+                        for (int ki = 0; ki < maxDeepLAttempts; ki++)
+                        {
+                            result = await DeepLTranslate(input, lang, deeplKeys[ki], deepLFreeEndpoint).ConfigureAwait(false);
+                            if (!string.IsNullOrWhiteSpace(result)) break;
+                        }
+                        if (string.IsNullOrWhiteSpace(result)) result = await GoogleTranslate(input, target).ConfigureAwait(false);
+                        if (string.IsNullOrWhiteSpace(result)) result = await BingTranslate(input, lang).ConfigureAwait(false);
                         break;
                     case "bing":
                         result = await BingTranslate(input, lang).ConfigureAwait(false);
@@ -1519,6 +1550,33 @@ namespace DeadlyTrickTranslator
             catch (Exception e)
             {
                 Plugin.LogOnce("trans.field", e);
+                if (done != null) MainThread.Enqueue(() => done(null));
+            }
+        }
+
+        /// <summary>辩论/法庭阶段 LLM 汇总分析：用当前配置的 LLM 端点（失败自动走本地模型）分析发言并给出投票建议。</summary>
+        public static void AnalyzeTrialDebateAsync(string systemPrompt, string userPrompt, Action<string> done)
+        {
+            try
+            {
+                var cfg = Cfg;
+                if (cfg == null || string.IsNullOrWhiteSpace(userPrompt))
+                {
+                    if (done != null) MainThread.Enqueue(() => done(null));
+                    return;
+                }
+                var captured = cfg;
+                Task.Run(async () =>
+                {
+                    string result = null;
+                    try { result = await LlmChatAsync(systemPrompt ?? "", userPrompt, 1100, captured, 60).ConfigureAwait(false); }
+                    catch (Exception e) { Plugin.LogOnce("trans.trialanalysis", e); }
+                    if (done != null) MainThread.Enqueue(() => done(result));
+                });
+            }
+            catch (Exception e)
+            {
+                Plugin.LogOnce("trans.trialanalysis", e);
                 if (done != null) MainThread.Enqueue(() => done(null));
             }
         }
@@ -1620,13 +1678,21 @@ namespace DeadlyTrickTranslator
                         new KeyValuePair<string, string>("text", text),
                         new KeyValuePair<string, string>("target_lang", lang.DeeplCode),
                     });
-                    using (var resp = await Http.SendAsync(req).ConfigureAwait(false))
+                    using (var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(6)))
+                    using (var resp = await Http.SendAsync(req, cts.Token).ConfigureAwait(false))
                     {
-                        if (!resp.IsSuccessStatusCode) return null;
+                        if (!resp.IsSuccessStatusCode)
+                        {
+                            DeveloperKeys.MarkFailure(apiKey, (int)resp.StatusCode);
+                            DebugLog.Add("TRANS", "DeepL 请求失败 HTTP " + (int)resp.StatusCode + "，切换下一个可用 Key/回退");
+                            return null;
+                        }
                         string body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
                         var jo = JObject.Parse(body);
                         var t = jo.SelectToken("translations[0].text");
-                        return t != null ? t.ToString() : null;
+                        string res = t != null ? t.ToString() : null;
+                        if (!string.IsNullOrWhiteSpace(res)) DeveloperKeys.MarkSuccess(apiKey);
+                        return res;
                     }
                 }
             }
